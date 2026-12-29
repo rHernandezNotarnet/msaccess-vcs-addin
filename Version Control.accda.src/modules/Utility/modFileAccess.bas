@@ -22,11 +22,7 @@ Private Declare PtrSafe Function getTempPath Lib "kernel32" Alias "GetTempPathA"
     ByVal nBufferLength As Long, _
     ByVal lpBuffer As String) As Long
 
-Private Declare PtrSafe Function getTempFileName Lib "kernel32" Alias "GetTempFileNameA" ( _
-    ByVal lpszPath As String, _
-    ByVal lpPrefixString As String, _
-    ByVal wUnique As Long, _
-    ByVal lpTempFileName As String) As Long
+Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
 Private Declare PtrSafe Function SHCreateDirectoryEx Lib "shell32" Alias "SHCreateDirectoryExW" ( _
     ByVal hwnd As LongPtr, _
@@ -38,17 +34,33 @@ Private Declare PtrSafe Function SHCreateDirectoryEx Lib "shell32" Alias "SHCrea
 ' Author    : Adapted by Adam Waller
 ' Date      : 1/23/2019
 ' Purpose   : Generate Random / Unique temporary file name. (Also creates the file)
+'           : The name carries the process ID. The Windows function that makes these
+'           : names can give the same one to two processes, because most callers delete
+'           : the file and write it again. Two Access processes exporting at the same
+'           : time then opened, or deleted, the temporary file of each other.
 '---------------------------------------------------------------------------------------
 '
 Public Function GetTempFile(Optional strPrefix As String = "VBA") As String
 
-    Dim strPath As String * 512
-    Dim strName As String * 576
-    Dim lngReturn As Long
+    ' Next number to try. Numbers are not reused, even after the file is deleted.
+    Static lngNext As Long
 
-    lngReturn = getTempPath(512, strPath)
-    lngReturn = getTempFileName(strPath, strPrefix, 0, strName)
-    If lngReturn <> 0 Then GetTempFile = Left$(strName, InStr(strName, vbNullChar) - 1)
+    Dim strPath As String * 512
+    Dim lngLength As Long
+    Dim strFolder As String
+    Dim strFile As String
+
+    lngLength = getTempPath(512, strPath)
+    strFolder = Left$(strPath, lngLength)
+
+    Do
+        lngNext = lngNext + 1
+        strFile = strFolder & strPrefix & Hex$(GetCurrentProcessId) & "_" & Hex$(lngNext) & ".tmp"
+    Loop While FSO.FileExists(strFile)
+
+    ' Create the (empty) file, as callers expect it to exist.
+    FSO.CreateTextFile(strFile, False).Close
+    GetTempFile = strFile
 
 End Function
 

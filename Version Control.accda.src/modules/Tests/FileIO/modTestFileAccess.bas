@@ -13,6 +13,33 @@ Option Private Module
 '@Tag("io")
 
 
+Public Sub TestTempFileNamesAreNotReused()
+
+    Dim strFirst As String
+    Dim strSecond As String
+
+    ' Another Access process can be using the name of a temporary file that this one
+    ' has already deleted, so a name must not come back.
+    strFirst = GetTempFile
+    TestAssert FSO.FileExists(strFirst), "temp file is created"
+    TestAssert FSO.GetFile(strFirst).Size = 0, "temp file is empty"
+    DeleteFile strFirst
+
+    strSecond = GetTempFile
+    TestAssert strSecond <> strFirst, "the name of a deleted temp file is not used again"
+    DeleteFile strSecond
+
+    ' The process ID keeps the names of two Access processes apart
+    TestAssert InStr(FSO.GetFileName(strFirst), "VBA" & Hex$(GetThisProcessId) & "_") = 1, _
+        "temp file name carries the process ID"
+
+    strFirst = GetTempFile("IMG")
+    TestAssert Left$(FSO.GetFileName(strFirst), 3) = "IMG", "temp file name keeps the prefix"
+    DeleteFile strFirst
+
+End Sub
+
+
 Public Sub TestPathFunctions()
 
     Dim strBase As String
