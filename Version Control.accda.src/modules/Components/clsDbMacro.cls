@@ -42,6 +42,13 @@ Private Sub IDbComponent_Export(Optional strAlternatePath As String)
     Dim strHash As String
     strHash = SaveComponentAsText(acMacro, m_Macro.Name, Nz2(strAlternatePath, IDbComponent_SourceFile), Me)
 
+    ' No hash means that the object could not be exported (already logged).
+    ' Do not record it as exported, so that the next export tries again.
+    If strHash = vbNullString Then
+        If strAlternatePath = vbNullString Then VCSIndex.MarkNotExported Me
+        Exit Sub
+    End If
+
     ' Export object metadata (doc properties + hidden attribute) into companion .json.
     ' Produced for both normal and alternate-path (temp) exports so that conflict
     ' detection and merge change-detection can compare all indexed files.

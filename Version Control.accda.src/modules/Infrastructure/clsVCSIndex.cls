@@ -765,6 +765,28 @@ End Function
 
 
 '---------------------------------------------------------------------------------------
+' Procedure : MarkNotExported
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/29/2026
+' Purpose   : Clear the recorded object date of an item that could not be exported, so
+'           : that the next fast export finds it modified and tries again, even if the
+'           : object itself did not change (a full export after changing the options).
+'           : An item that is not in the index is already considered modified. No entry
+'           : is created for it, because it has no source file.
+'---------------------------------------------------------------------------------------
+'
+Public Sub MarkNotExported(cItem As IDbComponent)
+
+    Dim cEntry As clsVCSIndexItem
+
+    If Me.Disabled Then Exit Sub
+    Set cEntry = GetExistingIndexItem(cItem, cItem.SourceFile)
+    If Not cEntry Is Nothing Then cEntry.ObjectDate = 0
+
+End Sub
+
+
+'---------------------------------------------------------------------------------------
 ' Procedure : DefaultDevModeHash
 ' Author    : Adam Waller
 ' Date      : 2/17/2021

@@ -574,6 +574,13 @@ Private Sub ExportLegacy(strFile As String, Optional blnAlternate As Boolean = F
 
     strHash = SaveComponentAsText(acQuery, m_Query.Name, strFile, Me)
 
+    ' No hash means that the object could not be exported (already logged).
+    ' Do not record it as exported, so that the next export tries again.
+    If strHash = vbNullString Then
+        If Not blnAlternate Then VCSIndex.MarkNotExported Me
+        Exit Sub
+    End If
+
     If blnAlternate Then
         VCSIndex.Update Me, eatAltExport, strHash, _
             strMetaHash:=GetMetadataHash("Tables", m_Query.Name, acQuery)

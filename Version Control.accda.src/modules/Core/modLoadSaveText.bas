@@ -16,6 +16,9 @@ Option Explicit
 
 Private Const ModuleName = "modLoadSaveText"
 
+' Total number of times to try Application.SaveAsText on an object before giving up.
+Private Const MaxSaveAttempts As Integer = 4
+
 ' Batched query Description cache (query name -> Description from MSysObjects.LvProp).
 ' Active only for the duration of a change-detection scan; see BuildQueryDescriptionCache.
 Private m_dQueryDescCache As Dictionary
@@ -49,9 +52,7 @@ Public Function SaveComponentAsText(intType As AcObjectType _
 
     ' Export to temporary file
     strTempFile = GetTempFile
-    Perf.OperationStart "App.SaveAsText()"
-    Application.SaveAsText intType, strName, strTempFile
-    Perf.OperationEnd
+    SaveAsTextWithRetry intType, strName, strTempFile
     VerifyPath strFile
 
     ' Delete any existing source file
@@ -157,10 +158,99 @@ ErrHandler:
         Exit Function
     Else
         ' Some other error.
-        Log.Error eelError, "Issue creating output file.", FunctionName
+        Log.Error eelError, "Issue creating output file for '" & strName & "'.", FunctionName
         'Err.Raise Err.Number
     End If
 
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : SaveAsTextWithRetry
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/29/2026
+' Purpose   : Run Application.SaveAsText, trying again when it fails. Access fails now
+'           : and then while another Access process is working on this computer, and the
+'           : same call works a moment later. Trying again is safe: strTempFile is a
+'           : temporary file, and the source file is not touched until this succeeds.
+'           : SaveAsText can also return without an error and without the file, so the
+'           : file is checked too. (Not for a table data macro: a table may not have one.)
+'           : The error of the last attempt is raised to the caller.
+'---------------------------------------------------------------------------------------
+'
+Private Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, strTempFile As String)
+
+    Dim intAttempt As Integer
+    Dim lngError As Long
+    Dim strError As String
+
+    For intAttempt = 1 To MaxSaveAttempts
+
+        ' Do not take the file of a failed attempt for the result of this one.
+        If intAttempt > 1 Then DeleteFile strTempFile
+
+        LogUnhandledErrors ModuleName & ".SaveAsTextWithRetry"
+        On Error Resume Next
+        Perf.OperationStart "App.SaveAsText()"
+        Application.SaveAsText intType, strName, strTempFile
+        lngError = Err.Number
+        strError = Err.Description
+        Err.Clear
+        Perf.OperationEnd
+        On Error GoTo 0
+
+        If lngError = 0 And intType <> acTableDataMacro Then
+            If Not HasFileContent(strTempFile) Then
+                lngError = 53   ' File not found
+                strError = T("Access did not create the file.")
+            End If
+        End If
+
+        If lngError = 0 Then Exit Sub
+        If intAttempt = MaxSaveAttempts Or Not CanRetrySaveError(lngError) Then Exit For
+
+        ' Leave a trace in the log file, then wait a little longer each time.
+        Log.Add T("Retrying export of {0} after error {1}: {2}", _
+            var0:=strName, var1:=lngError, var2:=strError), False
+        Pause 0.25 * intAttempt
+
+    Next intAttempt
+
+    Err.Raise lngError, ModuleName & ".SaveAsTextWithRetry", strError
+
+End Sub
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : HasFileContent
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : True if the file exists and is not empty.
+'---------------------------------------------------------------------------------------
+'
+Public Function HasFileContent(strPath As String) As Boolean
+    If FSO.FileExists(strPath) Then HasFileContent = (FSO.GetFile(strPath).Size > 0)
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : CanRetrySaveError
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/29/2026
+' Purpose   : True if it makes sense to run SaveAsText again after this error. The
+'           : intermittent failures do not have a number of their own: 3002 (could not
+'           : open file), 3021 (no current record) and 3709 (search key not found) have
+'           : been seen. The exception is 2950, the normal answer for a table that does
+'           : not have a data macro.
+'---------------------------------------------------------------------------------------
+'
+Public Function CanRetrySaveError(lngError As Long) As Boolean
+    Select Case lngError
+        Case 0, 2950
+            CanRetrySaveError = False
+        Case Else
+            CanRetrySaveError = True
+    End Select
 End Function
 
 
