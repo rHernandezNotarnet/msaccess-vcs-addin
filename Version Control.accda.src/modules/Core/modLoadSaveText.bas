@@ -175,10 +175,11 @@ End Function
 '           : temporary file, and the source file is not touched until this succeeds.
 '           : SaveAsText can also return without an error and without the file, so the
 '           : file is checked too. (Not for a table data macro: a table may not have one.)
-'           : The error of the last attempt is raised to the caller.
+'           : Each attempt writes to a file of its own, so strTempFile can come back with
+'           : another path. The error of the last attempt is raised to the caller.
 '---------------------------------------------------------------------------------------
 '
-Private Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, strTempFile As String)
+Private Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, ByRef strTempFile As String)
 
     Dim intAttempt As Integer
     Dim lngError As Long
@@ -187,7 +188,7 @@ Private Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, strT
     For intAttempt = 1 To MaxSaveAttempts
 
         ' Do not take the file of a failed attempt for the result of this one.
-        If intAttempt > 1 Then DeleteFile strTempFile
+        If intAttempt > 1 Then strTempFile = ReplaceTempFile(strTempFile)
 
         LogUnhandledErrors ModuleName & ".SaveAsTextWithRetry"
         On Error Resume Next
@@ -219,6 +220,29 @@ Private Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, strT
     Err.Raise lngError, ModuleName & ".SaveAsTextWithRetry", strError
 
 End Sub
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : ReplaceTempFile
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Return a new temporary file to use in place of another one, which is deleted
+'           : if possible. A file that is still open somewhere cannot be deleted. That is
+'           : not an error here: it stays in the temp folder, and nobody reads it.
+'---------------------------------------------------------------------------------------
+'
+Public Function ReplaceTempFile(strTempFile As String) As String
+
+    LogUnhandledErrors ModuleName & ".ReplaceTempFile"
+    On Error Resume Next
+    ' (Not DeleteFile, which leaves its performance timer running when it fails.)
+    If FSO.FileExists(strTempFile) Then FSO.DeleteFile strTempFile, True
+    Err.Clear
+    On Error GoTo 0
+
+    ReplaceTempFile = GetTempFile
+
+End Function
 
 
 '---------------------------------------------------------------------------------------
