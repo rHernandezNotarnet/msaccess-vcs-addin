@@ -134,6 +134,65 @@ Public Sub TestUcs2CheckLeavesNoQuery()
 End Sub
 
 
+Public Sub TestSourceStaysWhenExportIsNotReadable()
+
+    Dim strFolder As String
+    Dim strSource As String
+    Dim strTempFile As String
+    Dim lngError As Long
+
+    strFolder = GetTempFolder & PathSep
+    strTempFile = GetTempFile
+
+    ' Access left an empty file, which cannot be parsed
+    strSource = strFolder & "frmTest.form"
+    WriteFile "previous form", strSource
+    WriteFile "previous class", strFolder & "frmTest.cls"
+    WriteFile "{}", strFolder & "frmTest.json"
+    lngError = TrySaveTempFileAsSource(acForm, "frmTest", strTempFile, strSource, New clsDbForm)
+    TestAssert lngError <> 0, "form: the caller knows that it failed"
+    TestAssert HasFileContent(strSource), "form: the previous source file stays"
+    TestAssert HasFileContent(strFolder & "frmTest.cls"), "form: the previous class file stays"
+    TestAssert HasFileContent(strFolder & "frmTest.json"), "form: the previous json file stays"
+
+    strSource = strFolder & "mcrTest.macro"
+    WriteFile "previous macro", strSource
+    lngError = TrySaveTempFileAsSource(acMacro, "mcrTest", strTempFile, strSource, New clsDbMacro)
+    TestAssert lngError <> 0, "macro: the caller knows that it failed"
+    TestAssert HasFileContent(strSource), "macro: the previous source file stays"
+
+    DeleteFile strTempFile
+    FSO.DeleteFolder StripSlash(strFolder), True
+
+End Sub
+
+
+Public Sub TestReadOnlySourceIsReplaced()
+
+    Dim strFolder As String
+    Dim strSource As String
+    Dim strTempFile As String
+    Dim lngError As Long
+
+    ' Some version control systems leave the source files read-only
+    strFolder = GetTempFolder & PathSep
+    strSource = strFolder & "mcrTest.macro"
+    WriteFile "previous macro", strSource
+    SetAttr strSource, vbReadOnly
+
+    strTempFile = GetTempFile
+    WriteFile "Version =196611" & vbCrLf & "ColumnsShown =0" & vbCrLf & "Begin" & vbCrLf & _
+        "    Action =""Beep""" & vbCrLf & "End", strTempFile
+    lngError = TrySaveTempFileAsSource(acMacro, "mcrTest", strTempFile, strSource, New clsDbMacro)
+    TestAssert lngError = 0, "a read-only source file is not an error, got " & lngError
+    TestAssert InStr(ReadFile(strSource), "Beep") > 0, "it has the new content"
+
+    DeleteFile strTempFile
+    FSO.DeleteFolder StripSlash(strFolder), True
+
+End Sub
+
+
 '---------------------------------------------------------------------------------------
 ' Procedure : TryExportTempQuery
 ' Author    : Ricardo Hernandez (Notarnet)
@@ -146,6 +205,23 @@ Private Function TryExportTempQuery(dbs As DAO.Database, strName As String, ByRe
     On Error Resume Next
     ExportTempQuery dbs, strName, strFile
     TryExportTempQuery = Err.Number
+    Err.Clear
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : TrySaveTempFileAsSource
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Call SaveTempFileAsSource and return the error number, or 0 if there was none.
+'---------------------------------------------------------------------------------------
+'
+Private Function TrySaveTempFileAsSource(intType As AcObjectType, strName As String, _
+    strTempFile As String, strSource As String, cComponent As IDbComponent) As Long
+    LogUnhandledErrors
+    On Error Resume Next
+    SaveTempFileAsSource intType, strName, strTempFile, strSource, cComponent
+    TrySaveTempFileAsSource = Err.Number
     Err.Clear
 End Function
 

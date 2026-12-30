@@ -29,7 +29,7 @@ Private m_dQueryDescCache As Dictionary
 ' Author    : Adam Waller
 ' Date      : 4/29/2020
 ' Purpose   : Wrapper for Application.SaveAsText that verifies that the path exists,
-'           : and then removes any existing file before saving the object as text.
+'           : and replaces any existing file with the object saved as text.
 '           : Returns a hash of the file content (if applicable) to track changes.
 '---------------------------------------------------------------------------------------
 '
@@ -41,11 +41,7 @@ Public Function SaveComponentAsText(intType As AcObjectType _
     Const FunctionName As String = ModuleName & ".SaveComponentAsText"
 
     Dim strTempFile As String
-    Dim strAltFile As String
-    Dim strContent As String
-    Dim strPrintSettingsFile As String
     Dim strHash As String
-    Dim cParser As clsSourceParser
 
     LogUnhandledErrors FunctionName
     On Error GoTo ErrHandler
@@ -55,8 +51,55 @@ Public Function SaveComponentAsText(intType As AcObjectType _
     SaveAsTextWithRetry intType, strName, strTempFile
     VerifyPath strFile
 
-    ' Delete any existing source file
-    If FSO.FileExists(strFile) Then DeleteFile strFile
+    ' Sanitize and write to the source file(s)
+    strHash = SaveTempFileAsSource(intType, strName, strTempFile, strFile, cDbObjectClass)
+
+    ' Remove any leftover temp file.
+    If FSO.FileExists(strTempFile) Then DeleteFile strTempFile
+
+    ' Normal exit
+    On Error GoTo 0
+
+    ' Return content hash
+    SaveComponentAsText = strHash
+    Exit Function
+
+ErrHandler:
+    If Catch(2950) And intType = acTableDataMacro Then
+        ' This table apparently didn't have a Table Data Macro.
+        Exit Function
+    Else
+        ' Some other error.
+        Log.Error eelError, "Issue creating output file for '" & strName & "'.", FunctionName
+        'Err.Raise Err.Number
+    End If
+
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : SaveTempFileAsSource
+' Author    : Adam Waller
+' Date      : 4/29/2020
+' Purpose   : Sanitize the file created by Application.SaveAsText and write it to the
+'           : source file (plus companion files). Returns a hash of the content.
+'           : The new content is prepared first. The existing source files are not touched
+'           : until it is ready, so they stay as they were if it cannot be read or parsed.
+'           : Errors are raised to the caller.
+'---------------------------------------------------------------------------------------
+'
+Public Function SaveTempFileAsSource(intType As AcObjectType _
+                                    , strName As String _
+                                    , strTempFile As String _
+                                    , strFile As String _
+                                    , cDbObjectClass As IDbComponent) As String
+
+    Dim strAltFile As String
+    Dim strContent As String
+    Dim strOutput As String
+    Dim strPrintSettingsFile As String
+    Dim strHash As String
+    Dim cParser As clsSourceParser
 
     ' Sanitize certain object types
     Set cParser = New clsSourceParser
@@ -65,6 +108,14 @@ Public Function SaveComponentAsText(intType As AcObjectType _
 
             ' Load content from file
             strContent = ReadSourceFile(strTempFile)
+
+            ' Sanitizing converts to UTF-8
+            With cParser
+                .LoadString strContent, intType
+                .ObjectName = FSO.GetBaseName(strFile)
+                strOutput = .Sanitize(ectObjectDefinition)
+                strHash = .Hash
+            End With
 
             ' Process any saved devmode settings
             With New clsPrinterSettings
@@ -89,13 +140,9 @@ Public Function SaveComponentAsText(intType As AcObjectType _
                 End If
             End With
 
-            ' Sanitizing converts to UTF-8
-            With cParser
-                .LoadString strContent, intType
-                .ObjectName = FSO.GetBaseName(strFile)
-                WriteFile .Sanitize(ectObjectDefinition), strFile
-                strHash = .Hash
+            ReplaceSourceFile strOutput, strFile
 
+            With cParser
                 ' Process any VBA
                 strAltFile = SwapExtension(strFile, "cls")
                 If Options.SplitLayoutFromVBA And Len(.GetObjectVBA) Then
@@ -119,9 +166,10 @@ Public Function SaveComponentAsText(intType As AcObjectType _
             ' Sanitizing converts to UTF-8
             With cParser
                 .LoadSourceFile strTempFile, intType
-                WriteFile .Sanitize(ectObjectDefinition), strFile
+                strOutput = .Sanitize(ectObjectDefinition)
                 strHash = .Hash
             End With
+            ReplaceSourceFile strOutput, strFile
 
         ' Case acModule - Use VBE export instead.
 
@@ -131,10 +179,11 @@ Public Function SaveComponentAsText(intType As AcObjectType _
             If FSO.FileExists(strTempFile) Then
                 With cParser
                     .LoadSourceFile strTempFile, intType
-                    WriteFile .Sanitize(ectXML), strFile
+                    strOutput = .Sanitize(ectXML)
                     strHash = .Hash
                 End With
             End If
+            ReplaceSourceFile strOutput, strFile
 
         Case Else
             ' Handle UCS conversion if needed
@@ -142,27 +191,24 @@ Public Function SaveComponentAsText(intType As AcObjectType _
 
     End Select
 
-    ' Remove any leftover temp file.
-    If FSO.FileExists(strTempFile) Then DeleteFile strTempFile
-
-    ' Normal exit
-    On Error GoTo 0
-
     ' Return content hash
-    SaveComponentAsText = strHash
-    Exit Function
-
-ErrHandler:
-    If Catch(2950) And intType = acTableDataMacro Then
-        ' This table apparently didn't have a Table Data Macro.
-        Exit Function
-    Else
-        ' Some other error.
-        Log.Error eelError, "Issue creating output file for '" & strName & "'.", FunctionName
-        'Err.Raise Err.Number
-    End If
+    SaveTempFileAsSource = strHash
 
 End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : ReplaceSourceFile
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Write the content to the source file in place of any existing one, which is
+'           : deleted first even if it is read-only. No file remains for empty content.
+'---------------------------------------------------------------------------------------
+'
+Private Sub ReplaceSourceFile(strContent As String, strFile As String)
+    If FSO.FileExists(strFile) Then DeleteFile strFile
+    WriteFile strContent, strFile
+End Sub
 
 
 '---------------------------------------------------------------------------------------
