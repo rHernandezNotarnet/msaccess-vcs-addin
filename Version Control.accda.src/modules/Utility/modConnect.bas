@@ -895,7 +895,7 @@ End Sub
 ' Purpose   : Returns True if the connection string links to an Access database file.
 '---------------------------------------------------------------------------------------
 '
-Private Function IsAccessBackEndConnect(strConnect As String) As Boolean
+Public Function IsAccessBackEndConnect(strConnect As String) As Boolean
     IsAccessBackEndConnect = (InStr(1, strConnect, ";DATABASE=", vbTextCompare) = 1 _
         Or InStr(1, strConnect, "MS Access;", vbTextCompare) = 1)
 End Function
@@ -906,11 +906,18 @@ End Function
 ' Author    : Adam Waller
 ' Date      : 06/09/2026
 ' Purpose   : Open an Access back-end database file in shared read-only mode. Returns
-'           : Nothing when the file cannot be opened.
+'           : Nothing when the file cannot be opened. If the file is there, it is tried
+'           : again first: another Access process can keep it from being opened for a
+'           : moment, and all the linked tables of the back end would be skipped.
 '---------------------------------------------------------------------------------------
 '
 Private Function OpenAccessBackEnd(strConnect As String) As DAO.Database
 
+    Const MaxAttempts As Integer = 4
+
+    Dim intAttempt As Integer
+    Dim lngError As Long
+    Dim strError As String
     Dim strPath As String
     Dim strPwd As String
     Dim dbBackEnd As DAO.Database
@@ -919,18 +926,30 @@ Private Function OpenAccessBackEnd(strConnect As String) As DAO.Database
     If Len(strPath) = 0 Then Exit Function
 
     strPwd = GetConnectPart(strConnect, "PWD")
-    LogUnhandledErrors
-    On Error Resume Next
-    If Len(strPwd) > 0 Then
-        Set dbBackEnd = DBEngine.OpenDatabase(strPath, False, True, ";PWD=" & strPwd)
-    Else
-        Set dbBackEnd = DBEngine.OpenDatabase(strPath, False, True)
-    End If
-    If Err.Number <> 0 Then
-        Err.Clear
-        Set dbBackEnd = Nothing
-    End If
-    On Error GoTo 0
+    For intAttempt = 1 To MaxAttempts
+
+        LogUnhandledErrors
+        On Error Resume Next
+        If Len(strPwd) > 0 Then
+            Set dbBackEnd = DBEngine.OpenDatabase(strPath, False, True, ";PWD=" & strPwd)
+        Else
+            Set dbBackEnd = DBEngine.OpenDatabase(strPath, False, True)
+        End If
+        lngError = Err.Number
+        strError = Err.Description
+        If lngError <> 0 Then
+            Err.Clear
+            Set dbBackEnd = Nothing
+        End If
+        On Error GoTo 0
+
+        If lngError = 0 Or intAttempt = MaxAttempts Then Exit For
+        If Not FSO.FileExists(strPath) Then Exit For
+        Log.Add T("Retrying read of {0} after error {1}: {2}", _
+            var0:=strPath, var1:=lngError, var2:=strError), False
+        Pause 0.25 * intAttempt
+
+    Next intAttempt
 
     Set OpenAccessBackEnd = dbBackEnd
 
@@ -1028,6 +1047,10 @@ Public Sub CloseBackEndConnections()
     Dim varKey As Variant
     Dim dbBackEnd As DAO.Database
 
+    ' Forget the unavailable back ends even if no connection was opened, so that the next
+    ' operation tries them again.
+    Set m_dUnavailableBackEnds = Nothing
+
     If m_dBackEndConnections Is Nothing Then Exit Sub
     If m_dBackEndConnections.Count = 0 Then Exit Sub
 
@@ -1043,7 +1066,6 @@ Public Sub CloseBackEndConnections()
     On Error GoTo 0
 
     Set m_dBackEndConnections = Nothing
-    Set m_dUnavailableBackEnds = Nothing
 
 End Sub
 
@@ -1131,7 +1153,8 @@ Public Function TestBackEndConnection(strConnect As String) As Boolean
         If m_dUnavailableBackEnds Is Nothing Then Set m_dUnavailableBackEnds = New Dictionary
 
         If m_dBackEndConnections.Exists(strKey) Then
-            TestBackEndConnection = True
+            ' (The server can go down after the connection was opened.)
+            TestBackEndConnection = FSO.FileExists(strPath)
         ElseIf m_dUnavailableBackEnds.Exists(strKey) Then
             TestBackEndConnection = False
         Else

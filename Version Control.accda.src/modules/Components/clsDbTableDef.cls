@@ -80,6 +80,10 @@ Private Sub IDbComponent_Export(Optional strAlternatePath As String)
     Dim strContent As String
     Dim strConnect As String
     Dim strEnvKey As String
+    Dim strKey As String
+    Dim strError As String
+    Dim blnAccessLink As Boolean
+    Dim blnFound As Boolean
 
     ' For linked tables, check if the back-end is already known to be unavailable
     strConnect = SharedDb.TableDefs(m_Table.Name).Connect
@@ -88,12 +92,22 @@ Private Sub IDbComponent_Export(Optional strAlternatePath As String)
     End If
 
     ' Make sure the table exists, and is accessible
-    If Not TableExists(m_Table.Name) Then
+    blnAccessLink = IsAccessBackEndConnect(strConnect)
+    If blnAccessLink Then
+        ' Read the primary key before writing anything. If this fails, keep the existing
+        ' source file instead of writing one without the key.
+        blnFound = GetLinkedTableKey(m_Table.Name, strKey, strError)
+    Else
+        blnFound = TableExists(m_Table.Name)
+    End If
+    If Not blnFound Then
         If Len(strConnect) > 0 Then
             ' Linked table failed - test whether the back-end itself is reachable
             If TestBackEndConnection(strConnect) Then
-                Log.Error eelError, T("Unable to access table {0} on the back-end database.", _
-                    var0:=m_Table.Name), ModuleName(Me) & ".Export"
+                Log.Error eelError, Trim$(T("Unable to access table {0} on the back-end database.", _
+                    var0:=m_Table.Name) & " " & strError), ModuleName(Me) & ".Export"
+                ' The source file stays, so let the next export try again.
+                If blnAccessLink And strAlternatePath = vbNullString Then VCSIndex.MarkNotExported Me
             Else
                 MarkBackEndUnavailable strConnect, m_Table.Name
             End If
@@ -152,7 +166,9 @@ Private Sub IDbComponent_Export(Optional strAlternatePath As String)
             .Add "SourceTableName", tdf.SourceTableName
             .Add "Attributes", tdf.Attributes
             ' indexes (Find primary key)
-            If TableIndexesAvailable(tdf) Then
+            If blnAccessLink Then
+                If Len(strKey) > 0 Then .Add "PrimaryKey", strKey
+            ElseIf TableIndexesAvailable(tdf) Then
                 For Each idx In tdf.Indexes
                     If idx.Primary Then
                         .Add "PrimaryKey", BracketFieldList(CStr(idx.Fields))

@@ -977,6 +977,7 @@ Public Function TableExists(strName As String, Optional dbs As DAO.Database) As 
 ErrHandler:
     ' Encountered a problem accessing the table
     TableExists = False
+    Err.Clear
 
 End Function
 
@@ -1151,6 +1152,110 @@ Public Function TableIndexesAvailable(tdf As DAO.TableDef) As Boolean
         TableIndexesAvailable = True
     End If
     CatchAny eelNoError, vbNullString, , False
+
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : GetLinkedTableKey
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Read the primary key of a table linked to an Access back end, trying again
+'           : when it fails. While another Access process works on the same back end, the
+'           : read fails now and then, and works a moment later. Returns False if it could
+'           : not be read. A table without a primary key returns True and an empty key.
+'---------------------------------------------------------------------------------------
+'
+Public Function GetLinkedTableKey(strTable As String, ByRef strKey As String, _
+    ByRef strError As String) As Boolean
+
+    Const MaxAttempts As Integer = 4
+
+    Dim dbs As DAO.Database
+    Dim intAttempt As Integer
+    Dim lngError As Long
+    Dim blnRead As Boolean
+
+    Set dbs = SharedDb
+    For intAttempt = 1 To MaxAttempts
+
+        blnRead = ReadPrimaryKey(dbs, strTable, strKey, lngError, strError)
+
+        ' Few tables have no key. Read it again with new objects to make sure, in case the
+        ' indexes came back empty without an error.
+        If blnRead And Len(strKey) = 0 Then
+            Set dbs = CurrentDb
+            blnRead = ReadPrimaryKey(dbs, strTable, strKey, lngError, strError)
+        End If
+
+        If blnRead Then
+            GetLinkedTableKey = True
+            Exit Function
+        End If
+
+        ' 3011 (object not found) means that the back end does not have the table.
+        If intAttempt = MaxAttempts Or lngError = 3011 Then Exit Function
+
+        ' Leave a trace in the log file, then wait a little longer each time.
+        Log.Add T("Retrying read of {0} after error {1}: {2}", _
+            var0:=strTable, var1:=lngError, var2:=strError), False
+        Pause 0.25 * intAttempt
+
+        ' Use new objects, as the current ones may remember the failed read.
+        Set dbs = CurrentDb
+
+    Next intAttempt
+
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : ReadPrimaryKey
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Read the primary key of a table as a list of fields in brackets. Returns
+'           : False with the error if it could not be read, which is not the same as a
+'           : table without a primary key.
+'---------------------------------------------------------------------------------------
+'
+Public Function ReadPrimaryKey(dbs As DAO.Database, strTable As String, ByRef strKey As String, _
+    ByRef lngError As Long, ByRef strError As String) As Boolean
+
+    Dim tdf As DAO.TableDef
+    Dim idx As DAO.Index
+
+    strKey = vbNullString
+    strError = vbNullString
+    lngError = 0
+
+    LogUnhandledErrors
+    On Error GoTo ErrHandler
+
+    Set tdf = dbs.TableDefs(strTable)
+    If tdf.Fields.Count = 0 Then
+        strError = T("The table has no fields.")
+        Exit Function
+    End If
+
+    For Each idx In tdf.Indexes
+        If idx.Primary Then
+            strKey = BracketFieldList(CStr(idx.Fields))
+            If Len(strKey) = 0 Then
+                strError = T("The primary key has no fields.")
+                Exit Function
+            End If
+            Exit For
+        End If
+    Next idx
+
+    ReadPrimaryKey = True
+    Exit Function
+
+ErrHandler:
+    lngError = Err.Number
+    strError = Err.Description
+    strKey = vbNullString
+    Err.Clear
 
 End Function
 
