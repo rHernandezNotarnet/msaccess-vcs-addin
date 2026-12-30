@@ -179,7 +179,7 @@ End Function
 '           : another path. The error of the last attempt is raised to the caller.
 '---------------------------------------------------------------------------------------
 '
-Private Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, ByRef strTempFile As String)
+Public Sub SaveAsTextWithRetry(intType As AcObjectType, strName As String, ByRef strTempFile As String)
 
     Dim intAttempt As Integer
     Dim lngError As Long

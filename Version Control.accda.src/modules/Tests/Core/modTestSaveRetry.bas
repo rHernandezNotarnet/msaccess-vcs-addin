@@ -3,7 +3,7 @@
 ' Module    : modTestSaveRetry
 ' Author    : Ricardo Hernandez (Notarnet)
 ' Date      : 12/29/2026
-' Purpose   : Tests for the errors that make SaveComponentAsText try again.
+' Purpose   : Tests for exports that fail: when to try again, and what must stay as it was.
 '---------------------------------------------------------------------------------------
 Option Compare Database
 Option Explicit
@@ -68,6 +68,102 @@ Public Sub TestRetryDoesNotNeedTheFailedFile()
     DeleteFile strNext
 
 End Sub
+
+
+Public Sub TestTempQueryIsExportedOnRetry()
+
+    Dim dbs As DAO.Database
+    Dim strName As String
+    Dim strLocked As String
+    Dim strFile As String
+    Dim intHandle As Integer
+    Dim lngError As Long
+
+    Set dbs = CurrentDb
+    strName = "qryTEMP_TestRetry"
+    If QueryExists(dbs, strName) Then dbs.QueryDefs.Delete strName
+    dbs.CreateQueryDef strName, "SELECT 1"
+
+    ' The first attempt cannot write to its file, the next one uses another file
+    strLocked = GetTempFile
+    strFile = strLocked
+    intHandle = FreeFile
+    Open strLocked For Binary Access Read Write Lock Read Write As #intHandle
+    lngError = TryExportTempQuery(dbs, strName, strFile)
+    Close #intHandle
+
+    TestAssert lngError = 0, "the query is exported in the end, got error " & lngError
+    TestAssert strFile <> strLocked And HasFileContent(strFile), "the export is in another file"
+    TestAssert Not QueryExists(dbs, strName), "the temporary query is deleted"
+    DeleteFile strLocked
+    DeleteFile strFile
+
+End Sub
+
+
+Public Sub TestTempQueryErrorIsRaised()
+
+    Dim strFile As String
+    Dim lngError As Long
+
+    ' All the attempts fail, as there is no such query
+    strFile = GetTempFile
+    lngError = TryExportTempQuery(CurrentDb, "qryTEMP_DoesNotExist", strFile)
+    TestAssert lngError <> 0, "the caller knows that there is no export"
+    TestAssert Not FSO.FileExists(strFile), "the temporary file is deleted"
+
+End Sub
+
+
+Public Sub TestUcs2CheckLeavesNoQuery()
+
+    Dim blnFirst As Boolean
+    Dim dbs As DAO.Database
+    Dim qdf As DAO.QueryDef
+    Dim intFound As Integer
+
+    Set dbs = CurrentDb
+    blnFirst = RequiresUcs2(False)
+    TestAssert RequiresUcs2 = blnFirst, "the cached value is the same"
+    dbs.QueryDefs.Refresh
+    For Each qdf In dbs.QueryDefs
+        If qdf.Name Like "qryTEMP_UCS2_*" Then intFound = intFound + 1
+    Next qdf
+    TestAssert intFound = 0, "no temporary query remains, found " & intFound
+
+End Sub
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : TryExportTempQuery
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Call ExportTempQuery and return the error number, or 0 if there was none.
+'---------------------------------------------------------------------------------------
+'
+Private Function TryExportTempQuery(dbs As DAO.Database, strName As String, ByRef strFile As String) As Long
+    LogUnhandledErrors
+    On Error Resume Next
+    ExportTempQuery dbs, strName, strFile
+    TryExportTempQuery = Err.Number
+    Err.Clear
+End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : QueryExists
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : True if the database has a query with this name.
+'---------------------------------------------------------------------------------------
+'
+Private Function QueryExists(dbs As DAO.Database, strName As String) As Boolean
+    Dim qdf As DAO.QueryDef
+    dbs.QueryDefs.Refresh
+    For Each qdf In dbs.QueryDefs
+        If qdf.Name = strName Then QueryExists = True
+    Next qdf
+End Function
 
 
 '---------------------------------------------------------------------------------------

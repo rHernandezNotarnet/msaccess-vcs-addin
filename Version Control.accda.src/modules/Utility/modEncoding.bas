@@ -64,15 +64,13 @@ Public Function RequiresUcs2(Optional blnUseCache As Boolean = True) As Boolean
             strName = "qryTEMP_UCS2_" & Round(Timer)
             Set dbs = CurrentDb
             dbs.CreateQueryDef strName, "SELECT 1"
-            Perf.OperationStart "App.SaveAsText()"
-            Application.SaveAsText acQuery, strName, strTempFile
-            Perf.OperationEnd
-            dbs.QueryDefs.Delete strName
+            ExportTempQuery dbs, strName, strTempFile
         End If
 
-        ' Test and delete temp file
-        m_strDbPath = CurrentProject.FullName
+        ' Test and delete temp file. (Remember the database last, when the answer is known.
+        ' Otherwise a failure here would be taken for a cached False on the next call.)
         m_blnUcs2 = HasUcs2Bom(strTempFile)
+        m_strDbPath = CurrentProject.FullName
         DeleteFile strTempFile, True
 
     End If
@@ -81,6 +79,41 @@ Public Function RequiresUcs2(Optional blnUseCache As Boolean = True) As Boolean
     RequiresUcs2 = m_blnUcs2
 
 End Function
+
+
+'---------------------------------------------------------------------------------------
+' Procedure : ExportTempQuery
+' Author    : Ricardo Hernandez (Notarnet)
+' Date      : 12/30/2026
+' Purpose   : Export a temporary query to a file, and delete the query from the database
+'           : whether the export worked or not. SaveAsText can fail while another Access
+'           : process is working, so it is tried again like any other export, and
+'           : strTempFile can come back with another path. Raises the error if it fails.
+'---------------------------------------------------------------------------------------
+'
+Public Sub ExportTempQuery(dbs As DAO.Database, strName As String, ByRef strTempFile As String)
+
+    Dim lngError As Long
+    Dim strError As String
+
+    LogUnhandledErrors
+    On Error Resume Next
+    SaveAsTextWithRetry acQuery, strName, strTempFile
+    lngError = Err.Number
+    strError = Err.Description
+    Err.Clear
+    dbs.QueryDefs.Delete strName
+    ' (3265, item not found, means that there is nothing to delete.)
+    If Not Catch(3265) Then
+        CatchAny eelWarning, "Could not delete temporary query " & strName, "modEncoding.ExportTempQuery"
+    End If
+    If lngError <> 0 Then FSO.DeleteFile strTempFile, True
+    Err.Clear
+    On Error GoTo 0
+
+    If lngError <> 0 Then Err.Raise lngError, "modEncoding.ExportTempQuery", strError
+
+End Sub
 
 
 '---------------------------------------------------------------------------------------
