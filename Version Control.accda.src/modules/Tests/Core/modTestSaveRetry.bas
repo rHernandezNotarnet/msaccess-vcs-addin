@@ -47,6 +47,10 @@ Public Sub TestRetryDoesNotNeedTheFailedFile()
     Dim strNext As String
     Dim intHandle As Integer
     Dim lngError As Long
+    Dim lngErr As Long
+    Dim strErr As String
+
+    On Error GoTo ErrHandler
 
     ' A failed attempt can leave a file that is still open and cannot be deleted
     strFailed = GetTempFile
@@ -65,7 +69,20 @@ Public Sub TestRetryDoesNotNeedTheFailedFile()
     DeleteFile strNext
     strNext = ReplaceTempFile(strFailed)
     TestAssert Not FSO.FileExists(strFailed), "a failed file that is not locked is deleted"
+
+CleanUp:
+    On Error Resume Next
+    Close #intHandle
+    DeleteFile strFailed
     DeleteFile strNext
+    Err.Clear
+    If lngErr <> 0 Then TestAssert False, "retry file error " & lngErr & ": " & strErr
+    Exit Sub
+
+ErrHandler:
+    lngErr = Err.Number
+    strErr = Err.Description
+    Resume CleanUp
 
 End Sub
 
@@ -78,6 +95,10 @@ Public Sub TestTempQueryIsExportedOnRetry()
     Dim strFile As String
     Dim intHandle As Integer
     Dim lngError As Long
+    Dim lngErr As Long
+    Dim strErr As String
+
+    On Error GoTo ErrHandler
 
     Set dbs = CurrentDb
     strName = "qryTEMP_TestRetry"
@@ -95,8 +116,21 @@ Public Sub TestTempQueryIsExportedOnRetry()
     TestAssert lngError = 0, "the query is exported in the end, got error " & lngError
     TestAssert strFile <> strLocked And HasFileContent(strFile), "the export is in another file"
     TestAssert Not QueryExists(dbs, strName), "the temporary query is deleted"
+
+CleanUp:
+    On Error Resume Next
+    Close #intHandle
+    dbs.QueryDefs.Delete strName
     DeleteFile strLocked
     DeleteFile strFile
+    Err.Clear
+    If lngErr <> 0 Then TestAssert False, "temporary query error " & lngErr & ": " & strErr
+    Exit Sub
+
+ErrHandler:
+    lngErr = Err.Number
+    strErr = Err.Description
+    Resume CleanUp
 
 End Sub
 
@@ -140,6 +174,10 @@ Public Sub TestSourceStaysWhenExportIsNotReadable()
     Dim strSource As String
     Dim strTempFile As String
     Dim lngError As Long
+    Dim lngErr As Long
+    Dim strErr As String
+
+    On Error GoTo ErrHandler
 
     strFolder = GetTempFolder & PathSep
     strTempFile = GetTempFile
@@ -161,8 +199,18 @@ Public Sub TestSourceStaysWhenExportIsNotReadable()
     TestAssert lngError <> 0, "macro: the caller knows that it failed"
     TestAssert HasFileContent(strSource), "macro: the previous source file stays"
 
+CleanUp:
+    On Error Resume Next
     DeleteFile strTempFile
-    FSO.DeleteFolder StripSlash(strFolder), True
+    If Len(strFolder) > 0 Then FSO.DeleteFolder StripSlash(strFolder), True
+    Err.Clear
+    If lngErr <> 0 Then TestAssert False, "source stays error " & lngErr & ": " & strErr
+    Exit Sub
+
+ErrHandler:
+    lngErr = Err.Number
+    strErr = Err.Description
+    Resume CleanUp
 
 End Sub
 
@@ -173,6 +221,10 @@ Public Sub TestReadOnlySourceIsReplaced()
     Dim strSource As String
     Dim strTempFile As String
     Dim lngError As Long
+    Dim lngErr As Long
+    Dim strErr As String
+
+    On Error GoTo ErrHandler
 
     ' Some version control systems leave the source files read-only
     strFolder = GetTempFolder & PathSep
@@ -187,8 +239,18 @@ Public Sub TestReadOnlySourceIsReplaced()
     TestAssert lngError = 0, "a read-only source file is not an error, got " & lngError
     TestAssert InStr(ReadFile(strSource), "Beep") > 0, "it has the new content"
 
+CleanUp:
+    On Error Resume Next
     DeleteFile strTempFile
-    FSO.DeleteFolder StripSlash(strFolder), True
+    If Len(strFolder) > 0 Then FSO.DeleteFolder StripSlash(strFolder), True
+    Err.Clear
+    If lngErr <> 0 Then TestAssert False, "read-only source error " & lngErr & ": " & strErr
+    Exit Sub
+
+ErrHandler:
+    lngErr = Err.Number
+    strErr = Err.Description
+    Resume CleanUp
 
 End Sub
 

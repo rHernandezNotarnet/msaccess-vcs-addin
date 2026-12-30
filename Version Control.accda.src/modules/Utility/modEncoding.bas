@@ -105,7 +105,7 @@ Public Sub ExportTempQuery(dbs As DAO.Database, strName As String, ByRef strTemp
     dbs.QueryDefs.Delete strName
     ' (3265, item not found, means that there is nothing to delete.)
     If Not Catch(3265) Then
-        CatchAny eelWarning, "Could not delete temporary query " & strName, "modEncoding.ExportTempQuery"
+        CatchAny eelWarning, T("Could not delete temporary query {0}", var0:=strName), "modEncoding.ExportTempQuery"
     End If
     If lngError <> 0 Then FSO.DeleteFile strTempFile, True
     Err.Clear
